@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, model_validator
 BASE = Path(__file__).resolve().parent
 COLLECTOR = BASE / "collect" / "repo_tasks_collector.py"
 BUNDLED_REGISTRY = BASE / "collect" / "repo_registry.json"
-RUNS = BASE / "runs"
+RUNS = Path(os.environ.get("RUNS_DIR", str(BASE / "runs")))
 MAX_PREVIEW_BYTES = 4 * 1024 * 1024
 EXPORT_JSONL = "jsonl"
 EXPORT_ARRAY = "array"
