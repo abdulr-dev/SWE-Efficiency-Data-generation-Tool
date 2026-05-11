@@ -157,6 +157,8 @@ def perf_repo_key(repo_full: str) -> str:
 
 
 def merge_perf_pr_numbers(repo_full: str, pulls_df: pd.DataFrame) -> set[int]:
+    if pulls_df.empty or "number" not in pulls_df.columns:
+        return set()
     key = perf_repo_key(repo_full)
     spec = REPO_SPECIFIC_FILTERS.get(key)
     nums_g: set[int] = set()
@@ -351,6 +353,8 @@ def perf_filter_instances(
     instances: list[dict],
     skip_perf_keyword_filter: bool,
 ) -> list[dict]:
+    if not instances:
+        return []
     if skip_perf_keyword_filter:
         allowed = {int(i["pull_number"]) for i in instances}
     else:
