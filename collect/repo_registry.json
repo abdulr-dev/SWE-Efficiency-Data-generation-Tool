@@ -1,0 +1,45 @@
+{
+  "pandas-dev/pandas": {
+    "version_paths": ["pandas/__init__.py", "pyproject.toml"],
+    "version_patterns": [
+      "__version__\\s*=\\s*[\"']([^\"']+)[\"']",
+      "VERSION = \\(([^)]+)\\)",
+      "(?m)^version\\s*=\\s*[\"']([^\"']+)[\"']"
+    ]
+  },
+  "numpy/numpy": {
+    "version_paths": ["numpy/__init__.py", "numpy/core/_multiarray_umath.py"],
+    "version_patterns": ["__version__ = ['\\\"]([^'\\\"]+)['\\\"]"]
+  },
+  "matplotlib/matplotlib": {
+    "version_paths": ["lib/matplotlib/__init__.py"],
+    "version_patterns": [
+      "__version__ = ['\\\"]([^'\\\"]+)['\\\"]",
+      "__version__ = version = ['\\\"]([^'\\\"]+)['\\\"]",
+      "VERSION = \\(([^)]+)\\)"
+    ]
+  },
+  "scikit-learn/scikit-learn": {
+    "version_paths": ["sklearn/__init__.py"],
+    "version_patterns": ["__version__ = ['\\\"]([^'\\\"]+)['\\\"]"]
+  },
+  "sympy/sympy": {
+    "version_paths": ["sympy/release.py", "sympy/__init__.py"],
+    "version_patterns": [
+      "__version__ = ['\\\"]([^'\\\"]+)['\\\"]",
+      "VERSION = \\(([^)]+)\\)"
+    ]
+  },
+  "dask/dask": {
+    "version_paths": ["dask/__init__.py"],
+    "version_patterns": ["__version__ = ['\\\"]([^'\\\"]+)['\\\"]"]
+  },
+  "pydata/xarray": {
+    "version_paths": ["xarray/__init__.py"],
+    "version_patterns": ["__version__ = ['\\\"]([^'\\\"]+)['\\\"]"]
+  },
+  "astropy/astropy": {
+    "version_paths": ["astropy/__init__.py"],
+    "version_patterns": ["__version__ = ['\\\"]([^'\\\"]+)['\\\"]"]
+  }
+}

@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SWE Efficiency Data generation tool</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <h1>SWE Efficiency Data generation tool</h1>
+      <p>Collect merged PR snapshots, preview structured JSON in the browser, and download in NDJSON or JSON-array form.</p>
+    </header>
+
+    <main class="card">
+      <form id="form">
+        <div class="field">
+          <label for="repo">Repository (owner/name)</label>
+          <input id="repo" name="repo" type="text" placeholder="pandas-dev/pandas" required autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="token">GitHub token</label>
+          <input id="token" name="token" type="password" placeholder="PAT with appropriate repo scope" required autocomplete="current-password" />
+          <label class="token-remember">
+            <input type="checkbox" id="rememberToken" />
+            Remember token in this browser (saved locally; refresh keeps it)
+          </label>
+        </div>
+        <div class="row">
+          <div class="field mb0">
+            <label for="max">Max tasks (PR fetch cap)</label>
+            <input id="max" name="max" type="number" min="1" max="5000" placeholder="optional" />
+          </div>
+          <div class="field mb0">
+            <label>&nbsp;</label>
+            <button class="primary" type="submit" id="submit">
+              <span id="btn-label">Generate</span>
+            </button>
+          </div>
+        </div>
+        <div class="field registry-mode-field">
+          <label for="registryMode">Library version scraping</label>
+          <select id="registryMode" name="registryMode">
+            <option value="none" selected>Off — GitHub token + repo only (<code class="muted-code">version</code> left empty)</option>
+            <option value="bundled">Built-in map (pandas, numpy, matplotlib, sklearn, sympy, …)</option>
+            <option value="custom">Custom registry JSON…</option>
+          </select>
+          <p class="muted small" style="margin: 0.5rem 0 0;">
+            Off is enough for patches and tasks: the collector runs the same pipeline; version resolution is skipped.
+            Turn on &quot;built‑in&quot; if you want a filled <code class="muted-code">version</code> field for listed repos only.
+          </p>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="skipPerf" /> Skip perf keyword filter</label>
+          <label><input type="checkbox" id="requireVer" /> Require resolved version</label>
+        </div>
+        <div id="registryAdv" class="field registry-advanced hidden">
+          <label for="registry">Custom registry (JSON)</label>
+          <p class="muted small" style="margin: -0.5rem 0 0.5rem;">
+            Only if your repo isn’t listed in the bundle: maps <code class="muted-code">owner/name</code> → <code class="muted-code">version_paths</code> + <code class="muted-code">version_patterns</code>.
+          </p>
+          <textarea id="registry" name="registry" spellcheck="false"></textarea>
+        </div>
+      </form>
+
+      <div id="out" class="result" hidden>
+        <div id="loaderBlock" class="loader-block hidden" role="status" aria-live="polite">
+          <span class="spinner spinner-lg" aria-hidden="true"></span>
+          <span class="loader-copy">
+            <span class="loader-title">Generating tasks</span>
+            <span class="loader-sub muted small">Hang on — this uses the GitHub API and can take a few minutes.</span>
+          </span>
+        </div>
+
+        <div id="resultsBlock" hidden>
+          <h2>Summary</h2>
+          <div id="status"></div>
+
+          <details id="logDetails" class="log-details">
+            <summary>Build log</summary>
+            <pre class="log" id="log"></pre>
+          </details>
+
+          <div id="downloadsBar" class="downloads-bar hidden">
+            <a id="zipLink" class="pill pill-zip-cta" href="#" download>Download ZIP (all artifacts)</a>
+          </div>
+
+          <h2 style="margin-top: 1.25rem;">Data preview</h2>
+          <p class="muted small" style="margin: 0 0 1rem;">Sample rows (long strings truncated).</p>
+          <div id="previewRoot"></div>
+
+          <h2 style="margin-top: 1.25rem;">Files & exports</h2>
+          <ul class="file-list enriched" id="files"></ul>
+        </div>
+      </div>
+    </main>
+
+    <footer>If you didn’t enable &quot;Remember token&quot;, the token stays in memory for that run only. Stored tokens stay in this browser until you clear the checkbox.</footer>
+  </div>
+
+  <script>
+    (async () => {
+      const ta = document.getElementById("registry");
+      try {
+        const r = await fetch("/api/default-registry");
+        const txt = await r.text();
+        const obj = JSON.parse(txt || "{}");
+        ta.value = JSON.stringify(obj, null, 2);
+      } catch {
+        ta.value = "{}";
+      }
+      const modeEl = document.getElementById("registryMode");
+      const registryAdv = document.getElementById("registryAdv");
+      function syncRegistryUi() {
+        const custom = modeEl.value === "custom";
+        registryAdv.classList.toggle("hidden", !custom);
+        ta.required = custom;
+      }
+      modeEl.addEventListener("change", syncRegistryUi);
+      syncRegistryUi();
+    })();
+
+    (function githubTokenPersistence() {
+      var LS_TOKEN = "swe_eff_github_token";
+      var LS_REMEMBER = "swe_eff_remember_github_token";
+      var tokenInput = document.getElementById("token");
+      var rememberEl = document.getElementById("rememberToken");
+
+      function persistIfRemembered() {
+        try {
+          if (rememberEl.checked && tokenInput.value) {
+            localStorage.setItem(LS_REMEMBER, "1");
+            localStorage.setItem(LS_TOKEN, tokenInput.value);
+          }
+        } catch (_) {}
+      }
+
+      try {
+        if (localStorage.getItem(LS_REMEMBER) === "1") {
+          var saved = localStorage.getItem(LS_TOKEN);
+          if (saved !== null && saved !== "") {
+            tokenInput.value = saved;
+          }
+          rememberEl.checked = true;
+        }
+      } catch (_) {
+        rememberEl.checked = false;
+      }
+
+      rememberEl.addEventListener("change", function () {
+        if (!rememberEl.checked) {
+          try {
+            localStorage.removeItem(LS_TOKEN);
+            localStorage.removeItem(LS_REMEMBER);
+          } catch (_) {}
+        } else {
+          persistIfRemembered();
+        }
+      });
+
+      tokenInput.addEventListener("input", persistIfRemembered);
+
+      window.persistGitHubTokenFromForm = persistIfRemembered;
+    })();
+
+    const PREFERRED_COLS = [
+      "instance_id", "repo", "pull_number", "version", "number", "created_at",
+      "base_commit", "title",
+    ];
+
+    function pickColumns(rows) {
+      const have = new Set();
+      rows.forEach((r) => Object.keys(r).forEach((k) => have.add(k)));
+      const pref = PREFERRED_COLS.filter((k) => have.has(k));
+      const rest = [...have].filter((k) => !PREFERRED_COLS.includes(k)).sort().slice(0, 14 - pref.length);
+      return [...pref, ...rest];
+    }
+
+    function buildTable(rows) {
+      if (!rows.length) return '<p class="muted small">No rows in preview window.</p>';
+      const cols = pickColumns(rows);
+      let th = cols.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
+      const tr = rows
+        .map((r) => {
+          let tds = cols
+            .map((c) => {
+              const v = r[c];
+              let s =
+                v === null || v === undefined
+                  ? ""
+                  : typeof v === "object"
+                  ? JSON.stringify(v)
+                  : String(v);
+              return `<td title="${escapeAttr(s)}">${escapeHtml(trunc(s, 120))}</td>`;
+            })
+            .join("");
+          return `<tr>${tds}</tr>`;
+        })
+        .join("");
+      return `<div class="table-wrap"><table class="mini-table"><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
+    }
+
+    function escapeHtml(s) {
+      return s
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function escapeAttr(s) {
+      return escapeHtml(s).replace(/'/g, "&#39;");
+    }
+
+    function trunc(s, n) {
+      return s.length > n ? s.slice(0, n - 1) + "…" : s;
+    }
+
+    async function renderPreview(jobId, opts) {
+      const root = document.getElementById("previewRoot");
+      const showWaiting = !(opts && opts.quiet);
+      if (showWaiting) {
+        root.innerHTML = '<p class="muted small">Preparing preview…</p>';
+      }
+      try {
+        const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/data-preview?limit=15`);
+        const data = await res.json();
+        root.innerHTML = "";
+        const files = data.files || [];
+        if (!files.length) {
+          root.innerHTML = '<p class="muted small">No files to preview.</p>';
+          return;
+        }
+        for (const blk of files) {
+          const det = document.createElement("details");
+          det.className = "file-preview";
+          det.open = true;
+          const sum = document.createElement("summary");
+          sum.innerHTML =
+            `<code>${escapeHtml(blk.path)}</code>` +
+            (blk.skipped
+              ? ' <span class="hint-tag">skipped</span>'
+              : blk.truncated
+              ? ` <span class="hint-tag">first ${blk.shown} rows</span>`
+              : "");
+          det.appendChild(sum);
+          const body = document.createElement("div");
+          body.className = "preview-body";
+          if (blk.skipped) {
+            body.innerHTML = `<p class="muted small">${escapeHtml(blk.hint || "Unavailable.")}</p>`;
+          } else {
+            body.innerHTML = buildTable(blk.records || []);
+          }
+          det.appendChild(body);
+          root.appendChild(det);
+        }
+      } catch (e) {
+        root.innerHTML = `<p class="err-text small">${escapeHtml(String(e))}</p>`;
+      }
+    }
+
+    const form = document.getElementById("form");
+    const out = document.getElementById("out");
+    const loaderBlock = document.getElementById("loaderBlock");
+    const resultsBlock = document.getElementById("resultsBlock");
+    const logEl = document.getElementById("log");
+    const logDetails = document.getElementById("logDetails");
+    const statusEl = document.getElementById("status");
+    const filesEl = document.getElementById("files");
+    const previewRoot = document.getElementById("previewRoot");
+    const downloadsBar = document.getElementById("downloadsBar");
+    const zipLink = document.getElementById("zipLink");
+    const submit = document.getElementById("submit");
+    const btnLabel = document.getElementById("btn-label");
+    let lastJobId = null;
+    let pollInterval = null;
+
+    function buildFileRows(jobId, files) {
+      filesEl.innerHTML = "";
+      if (!jobId || !Array.isArray(files)) return;
+      const job = encodeURIComponent(jobId);
+      for (const rel of files) {
+        const li = document.createElement("li");
+        li.className = "file-row";
+        const isJsonish = /\.(jsonl?)$/i.test(rel);
+        let controls =
+          `<a class="muted-link" href="/api/jobs/${job}/file?path=` +
+          encodeURIComponent(rel) +
+          `">original</a>`;
+        if (isJsonish) {
+          controls += `
+                <span class="export-wrap">
+                  <select class="export-select" aria-label="Format for ${escapeAttr(rel)}">
+                    <option value="jsonl">JSON Lines (.jsonl)</option>
+                    <option value="array">JSON array (compact)</option>
+                    <option value="pretty">JSON array (pretty)</option>
+                  </select>
+                  <button type="button" class="ghost-btn dl-btn">Download</button>
+                </span>
+              `;
+        }
+        li.innerHTML =
+          `<div class="file-path">${escapeHtml(rel)}</div><div class="file-controls">${controls}</div>`;
+        const btn = li.querySelector(".dl-btn");
+        const sel = li.querySelector(".export-select");
+        if (btn && sel) {
+          btn.addEventListener("click", () => {
+            const fmt = sel.value;
+            window.open(
+              `/api/jobs/${job}/export?path=` +
+                encodeURIComponent(rel) +
+                `&format=` +
+                encodeURIComponent(fmt),
+              "_blank",
+              "noopener,noreferrer",
+            );
+          });
+        }
+        filesEl.appendChild(li);
+      }
+    }
+
+    async function finalizeRun(jobId, s) {
+      logEl.textContent =
+        [s.log_tail || "", s.error ? s.error : ""].filter(Boolean).join("\n\n") || "(empty log)";
+      if (logDetails) {
+        logDetails.open = !!(s.error || !s.ok);
+      }
+
+      statusEl.innerHTML = "";
+      const badge = document.createElement("span");
+      badge.className = "badge " + (s.ok ? "flag-ok" : "flag-err");
+      badge.textContent = s.ok ? "Success" : "Failed (exit " + (s.exit_code ?? "?") + ")";
+      statusEl.appendChild(badge);
+
+      lastJobId = jobId;
+      downloadsBar.classList.toggle("hidden", !s.ok);
+      zipLink.href = `/api/jobs/${encodeURIComponent(jobId)}/archive.zip`;
+      zipLink.setAttribute("download", `artifacts-${String(jobId).slice(0, 10)}.zip`);
+
+      buildFileRows(jobId, s.files || []);
+      try {
+        await renderPreview(jobId, { quiet: true });
+      } catch {
+        previewRoot.innerHTML =
+          '<p class="muted small">Preview could not be loaded.</p>';
+      }
+
+      loaderBlock.classList.add("hidden");
+      resultsBlock.hidden = false;
+      submit.disabled = false;
+      btnLabel.textContent = "Generate";
+    }
+
+    function showPollingError(err) {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+      loaderBlock.classList.add("hidden");
+      resultsBlock.hidden = false;
+      logEl.textContent = String(err);
+      if (logDetails) logDetails.open = true;
+      statusEl.innerHTML = '<span class="badge flag-err">Error</span>';
+      previewRoot.innerHTML = "";
+      filesEl.innerHTML = "";
+      downloadsBar.classList.add("hidden");
+      submit.disabled = false;
+      btnLabel.textContent = "Generate";
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      persistGitHubTokenFromForm();
+      const maxVal = document.getElementById("max").value.trim();
+      const registryMode = document.getElementById("registryMode").value;
+      let registry = null;
+      if (registryMode === "custom") {
+        try {
+          registry = JSON.parse(document.getElementById("registry").value);
+        } catch (_) {
+          alert("Custom registry must be valid JSON.");
+          return;
+        }
+      }
+      const payload = {
+        repo: document.getElementById("repo").value.trim(),
+        github_token: document.getElementById("token").value,
+        max_tasks: maxVal ? parseInt(maxVal, 10) : null,
+        skip_perf_filter: document.getElementById("skipPerf").checked,
+        require_version: document.getElementById("requireVer").checked,
+        registry_mode: registryMode,
+      };
+      if (registryMode === "custom") {
+        payload.registry = registry;
+      }
+      out.hidden = false;
+      loaderBlock.classList.remove("hidden");
+      resultsBlock.hidden = true;
+      logEl.textContent = "";
+      if (logDetails) logDetails.open = false;
+      filesEl.innerHTML = "";
+      previewRoot.innerHTML = "";
+      downloadsBar.classList.add("hidden");
+      statusEl.innerHTML = "";
+      submit.disabled = true;
+      btnLabel.textContent = "Working…";
+      lastJobId = null;
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+
+      try {
+        const res = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        let data = {};
+        try {
+          data = await res.json();
+        } catch {
+          throw new Error("Bad JSON from /api/run");
+        }
+        if (!res.ok) {
+          const msg = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data);
+          throw new Error(msg || `HTTP ${res.status}`);
+        }
+        const jobId = data.job_id;
+        if (!jobId) {
+          throw new Error("No job_id returned.");
+        }
+
+        const stopPolling = async () => {
+          try {
+            const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/status`);
+            if (!r.ok) {
+              throw new Error("status poll HTTP " + r.status);
+            }
+            const s = await r.json();
+            if (!s.terminal) {
+              return false;
+            }
+            await finalizeRun(jobId, s);
+            return true;
+          } catch (err) {
+            showPollingError(err);
+            return true;
+          }
+        };
+
+        const doneImmediately = await stopPolling();
+        if (!doneImmediately) {
+          pollInterval = setInterval(async () => {
+            if (await stopPolling()) {
+              clearInterval(pollInterval);
+              pollInterval = null;
+            }
+          }, 800);
+        }
+      } catch (err) {
+        showPollingError(err);
+      }
+    });
+  </script>
+</body>
+</html>
