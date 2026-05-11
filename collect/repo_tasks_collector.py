@@ -354,6 +354,7 @@ def perf_filter_instances(
     skip_perf_keyword_filter: bool,
 ) -> list[dict]:
     if not instances:
+        print(f"[info] No task instances to filter for {repo_full} — skipping performance keyword gate.", file=sys.stderr)
         return []
     if skip_perf_keyword_filter:
         allowed = {int(i["pull_number"]) for i in instances}
@@ -373,6 +374,13 @@ def perf_filter_instances(
         if any(has_lock_file_change(a) or has_lock_file_change(b) for a, b, _ in edits):
             continue
         out.append(inst)
+    if not out and not skip_perf_keyword_filter:
+        print(
+            f"[warning] All {len(instances)} task instance(s) were removed by the performance keyword filter. "
+            f"None of the merged PRs matched performance-related keywords. "
+            f"Try running with 'Skip perf filter' enabled to include all PRs.",
+            file=sys.stderr,
+        )
     return out
 
 
@@ -427,8 +435,10 @@ def main(argv: list[str]) -> int:
 
     if pulls_written:
         pulls_df = pd.DataFrame(pulls_written)
+        print(f"[info] Fetched {len(pulls_written)} closed PRs for {repo_full}.", file=sys.stderr)
     else:
         pulls_df = pd.DataFrame(columns=["number", "title", "body", "labels"])
+        print(f"[warning] No closed PRs found for {repo_full}. The repo may be empty or the token may lack access.", file=sys.stderr)
 
     instances_all: list[dict] = []
     instances_with_tests: list[dict] = []
@@ -457,6 +467,12 @@ def main(argv: list[str]) -> int:
         instances_all.append(inst)
         if (tst or "").strip():
             instances_with_tests.append(inst)
+
+    merged_count = sum(1 for p in pulls_written if p.get("merged_at") is not None)
+    if merged_count == 0 and pulls_written:
+        print(f"[warning] None of the {len(pulls_written)} fetched PRs were merged. No task instances will be generated.", file=sys.stderr)
+    elif instances_all == [] and merged_count > 0:
+        print(f"[warning] {merged_count} merged PRs found but none produced usable code patches (diffs may be empty or doc-only).", file=sys.stderr)
 
     write_jsonl(task_all, instances_all)
     write_jsonl(task_tests, instances_with_tests)
