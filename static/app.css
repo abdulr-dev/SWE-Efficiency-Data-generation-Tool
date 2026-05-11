@@ -572,6 +572,13 @@ footer {
   align-items: flex-start;
 }
 
+.no-data-msg {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-style: italic;
+  padding: 0.5rem 0;
+}
+
 .file-path {
   font-family: ui-monospace, monospace;
   font-size: 0.8rem;

@@ -232,7 +232,7 @@
         root.innerHTML = "";
         const files = data.files || [];
         if (!files.length) {
-          root.innerHTML = '<p class="muted small">No files to preview.</p>';
+          root.innerHTML = '<p class="muted small">No data to preview — this repo produced no qualifying task instances. See the build log for details.</p>';
           return;
         }
         for (const blk of files) {
@@ -282,6 +282,10 @@
     function buildFileRows(jobId, files) {
       filesEl.innerHTML = "";
       if (!jobId || !Array.isArray(files)) return;
+      if (files.length === 0) {
+        filesEl.innerHTML = '<li class="file-row no-data-msg">No output files were generated. Check the build log above for details on why no tasks were found.</li>';
+        return;
+      }
       const job = encodeURIComponent(jobId);
       for (const rel of files) {
         const li = document.createElement("li");
@@ -338,7 +342,8 @@
       statusEl.appendChild(badge);
 
       lastJobId = jobId;
-      downloadsBar.classList.toggle("hidden", !s.ok);
+      const hasFiles = s.ok && Array.isArray(s.files) && s.files.length > 0;
+      downloadsBar.classList.toggle("hidden", !hasFiles);
       zipLink.href = `/api/jobs/${encodeURIComponent(jobId)}/archive.zip`;
       zipLink.setAttribute("download", `artifacts-${String(jobId).slice(0, 10)}.zip`);
 
